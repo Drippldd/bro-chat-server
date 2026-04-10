@@ -8,7 +8,7 @@ let typingUsers = {};
 io.on('connection', (socket) => {
   console.log('🟢 Новый Бро в сети! ID:', socket.id);
 
-  // === РЕГИСТРАЦИЯ ===
+  // === РЕГИСТРАЦИЯ/ВХОД ПОЛЬЗОВАТЕЛЯ ===
   socket.on('register_user', (userData) => {
     socket.userName = userData.name;
     socket.userPhone = userData.phone;
@@ -21,7 +21,7 @@ io.on('connection', (socket) => {
         id: socket.id,
         online: true
       });
-      console.log(`✅ Пользователь ${userData.name} добавлен в сеть`);
+      console.log(`✅ Пользователь ${userData.name} (${userData.phone}) добавлен в сеть`);
     } else {
       existingUser.id = socket.id;
       existingUser.online = true;
@@ -31,7 +31,7 @@ io.on('connection', (socket) => {
     io.emit('update_user_list', users);
   });
 
-  // === ОБНОВЛЕНИЕ ПРОФИЛЯ ===
+  // === ОБНОВЛЕНИЕ ДАННЫХ ПОЛЬЗОВАТЕЛЯ ===
   socket.on('update_user', (userData) => {
     const user = users.find(u => u.phone === userData.phone);
     if (user) {
@@ -43,9 +43,10 @@ io.on('connection', (socket) => {
     }
   });
 
-  // === ОТПРАВКА СООБЩЕНИЯ ===
+  // === ПЕРЕСЫЛКА ЛИЧНОГО СООБЩЕНИЯ ===
   socket.on('send_msg', (data) => {
     const targetUser = users.find(u => u.name === data.target);
+    
     if (targetUser) {
       const msgWithId = {
         ...data,
@@ -63,41 +64,79 @@ io.on('connection', (socket) => {
 
   // === ОТМЕТКА О ПРОЧТЕНИИ ===
   socket.on('read_receipt', (data) => {
-    socket.broadcast.emit('read_receipt_ack', {
-      chatId: data.chatId,
-      reader: data.reader,
-      msgId: data.msgId
-    });
-    console.log(`👁️ ${data.reader} прочитал сообщение`);
+    const readerUser = users.find(u => u.name === data.reader);
+    if (readerUser) {
+      socket.broadcast.emit('read_receipt_ack', {
+        chatId: data.chatId,
+        reader: data.reader,
+        msgId: data.msgId
+      });
+      console.log(`👁️ ${data.reader} прочитал сообщение`);
+    }
   });
 
-  // === ПЕЧАТАЕТ... ===
+  // === ПОЛЬЗОВАТЕЛЬ ПЕЧАТАЕТ ===
   socket.on('typing', (data) => {
     const targetUser = users.find(u => u.name === data.target);
     if (targetUser) {
-      if (typingUsers[socket.id]) clearTimeout(typingUsers[socket.id].timeout);
-      io.to(targetUser.id).emit('user_typing', { author: data.author, isTyping: true });
+      if (typingUsers[socket.id]) {
+        clearTimeout(typingUsers[socket.id].timeout);
+      }
+      
+      io.to(targetUser.id).emit('user_typing', {
+        author: data.author,
+        isTyping: true
+      });
+      
       typingUsers[socket.id] = {
         target: data.target,
         timeout: setTimeout(() => {
-          io.to(targetUser.id).emit('user_typing', { author: data.author, isTyping: false });
+          io.to(targetUser.id).emit('user_typing', {
+            author: data.author,
+            isTyping: false
+          });
           delete typingUsers[socket.id];
         }, 3000)
       };
     }
   });
 
-  // === НОВЫЙ ПОСТ ===
+  // === ЗАПРОС В ДРУЗЬЯ ===
+  socket.on('friend_request', (data) => {
+    const targetUser = users.find(u => u.name === data.to);
+    if (targetUser) {
+      io.to(targetUser.id).emit('friend_request_received', {
+        from: data.from,
+        to: data.to
+      });
+      console.log(`🤝 Заявка в друзья от ${data.from} → ${data.to}`);
+    }
+  });
+
+  // === ОТВЕТ НА ЗАЯВКУ ===
+  socket.on('friend_request_response', (data) => {
+    const targetUser = users.find(u => u.name === data.to);
+    if (targetUser) {
+      io.to(targetUser.id).emit('friend_request_responded', {
+        from: data.from,
+        to: data.to,
+        accepted: data.accepted
+      });
+      console.log(`📌 ${data.from} ${data.accepted ? 'принял' : 'отклонил'} заявку от ${data.to}`);
+    }
+  });
+
+  // === НОВЫЙ ПОСТ НА СТЕНЕ ===
   socket.on('wall_post', (data) => {
     socket.broadcast.emit('new_wall_post', {
       author: data.author,
       postId: data.postId,
-      preview: data.text ? data.text.slice(0, 50) : 'Фото/Видео'
+      preview: data.text ? data.text.slice(0, 50) : 'Новый пост с медиа'
     });
-    console.log(`📝 Новый пост от ${data.author}`);
+    console.log(`📝 Новый пост на стене от ${data.author}`);
   });
 
-  // === ЛАЙК ===
+  // === ЛАЙК НА ПОСТЕ ===
   socket.on('wall_like', (data) => {
     socket.broadcast.emit('wall_like_update', {
       postId: data.postId,
@@ -128,7 +167,7 @@ io.on('connection', (socket) => {
     console.log(`🔄 ${data.reposter} репостнул пост ${data.author}`);
   });
 
-  // === КИДАЛОВО ===
+  // === КИДАЛОВО (обновление долга) ===
   socket.on('debt_update', (data) => {
     const targetUser = users.find(u => u.name === data.target);
     if (targetUser) {
@@ -137,11 +176,11 @@ io.on('connection', (socket) => {
         amount: data.amount,
         action: data.action
       });
-      console.log(`💸 ${data.from} обновил долг: ${data.action}`);
+      console.log(`💸 ${data.from} обновил долг с ${data.target}: ${data.action}`);
     }
   });
 
-  // === СИНХРОН (ОБЩИЙ ПЛЕЙЛИСТ) ===
+  // === СИНХРОН (общий плейлист) ===
   socket.on('sync_playlist', (data) => {
     const targetUser = users.find(u => u.name === data.target);
     if (targetUser) {
@@ -154,45 +193,26 @@ io.on('connection', (socket) => {
     }
   });
 
-  // === ЗАПРОС В ДРУЗЬЯ ===
-  socket.on('friend_request', (data) => {
-    const targetUser = users.find(u => u.name === data.to);
-    if (targetUser) {
-      io.to(targetUser.id).emit('friend_request_received', {
-        from: data.from,
-        to: data.to
-      });
-      console.log(`🤝 Заявка в друзья от ${data.from} → ${data.to}`);
-    }
-  });
-
-  // === ОТВЕТ НА ЗАЯВКУ ===
-  socket.on('friend_request_response', (data) => {
-    const targetUser = users.find(u => u.name === data.to);
-    if (targetUser) {
-      io.to(targetUser.id).emit('friend_request_responded', {
-        from: data.from,
-        to: data.to,
-        accepted: data.accepted
-      });
-      console.log(`📌 ${data.from} ${data.accepted ? 'принял' : 'отклонил'} заявку`);
-    }
-  });
-
   // === ОТКЛЮЧЕНИЕ ===
   socket.on('disconnect', () => {
+    const disconnectedUser = users.find(u => u.id === socket.id);
+    if (disconnectedUser) {
+      disconnectedUser.online = false;
+    }
     users = users.filter(u => u.id !== socket.id);
     io.emit('update_user_list', users);
     console.log(`🔴 Бро ${socket.userName || socket.id} покинул чат`);
-    console.log(`📊 В сети: ${users.length} человек`);
+    console.log(`📊 В сети сейчас: ${users.length} человек`);
   });
 });
 
 // Статистика каждые 30 секунд
 setInterval(() => {
   if (users.length > 0) {
-    console.log(`📊 Онлайн: ${users.length} бро: ${users.map(u => u.name).join(', ')}`);
+    console.log(`📊 Статус сервера: ${users.length} пользователей в сети`);
+    console.log(`👥 Список: ${users.map(u => `${u.name} (${u.phone})`).join(', ')}`);
   }
 }, 30000);
 
 console.log(`🚀 Сервер БРО запущен на порту ${process.env.PORT || 3000}`);
+console.log(`🔐 Админ-доступ по номеру 79874047434 (без пароля)`);
