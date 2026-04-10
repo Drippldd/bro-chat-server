@@ -14,7 +14,6 @@ io.on('connection', (socket) => {
     socket.userPhone = userData.phone;
     socket.userId = userData.id;
     
-    // Добавляем в список, если его там еще нет
     const existingUser = users.find(u => u.name === userData.name);
     if (!existingUser) {
       users.push({ 
@@ -26,17 +25,15 @@ io.on('connection', (socket) => {
       });
       console.log(`✅ Пользователь ${userData.name} добавлен в сеть`);
     } else {
-      // Обновляем ID если пользователь переподключился
       existingUser.id = socket.id;
       existingUser.online = true;
       console.log(`🔄 Пользователь ${userData.name} переподключился`);
     }
     
-    // Рассылаем всем обновленный список людей в сети
     io.emit('update_user_list', users);
   });
 
-  // === ОБНОВЛЕНИЕ ДАННЫХ ПОЛЬЗОВАТЕЛЯ (ник, статус) ===
+  // === ОБНОВЛЕНИЕ ДАННЫХ ПОЛЬЗОВАТЕЛЯ ===
   socket.on('update_user', (userData) => {
     const user = users.find(u => u.phone === userData.phone);
     if (user) {
@@ -50,38 +47,28 @@ io.on('connection', (socket) => {
 
   // === ПЕРЕСЫЛКА ЛИЧНОГО СООБЩЕНИЯ ===
   socket.on('send_msg', (data) => {
-    // Ищем получателя в списке онлайн
     const targetUser = users.find(u => u.name === data.target);
     
     if (targetUser) {
-      // Добавляем ID сообщения для отслеживания прочтения
       const msgWithId = {
         ...data,
         msgId: Date.now(),
         timestamp: new Date().toISOString()
       };
       
-      // Отправляем получателю
       io.to(targetUser.id).emit('receive_msg', msgWithId);
-      
-      // Отправляем отправителю подтверждение, что сообщение доставлено
       socket.emit('msg_delivered', { msgId: msgWithId.msgId, target: data.target });
-      
       console.log(`📨 Сообщение от ${data.author} → ${data.target}`);
     } else {
-      // Получатель не в сети
       socket.emit('msg_undelivered', { target: data.target });
       console.log(`⚠️ Сообщение от ${data.author} → ${data.target} (оффлайн)`);
     }
   });
 
-  // === ОТМЕТКА О ПРОЧТЕНИИ СООБЩЕНИЙ ===
+  // === ОТМЕТКА О ПРОЧТЕНИИ ===
   socket.on('read_receipt', (data) => {
-    // data = { chatId, reader, msgId }
     const readerUser = users.find(u => u.name === data.reader);
-    
     if (readerUser) {
-      // Отправляем подтверждение прочтения всем, кто в этом чате
       socket.broadcast.emit('read_receipt_ack', {
         chatId: data.chatId,
         reader: data.reader,
@@ -91,22 +78,19 @@ io.on('connection', (socket) => {
     }
   });
 
-  // === ПОЛЬЗОВАТЕЛЬ ПЕЧАТАЕТ (typing indicator) ===
+  // === ПОЛЬЗОВАТЕЛЬ ПЕЧАТАЕТ ===
   socket.on('typing', (data) => {
     const targetUser = users.find(u => u.name === data.target);
     if (targetUser) {
-      // Очищаем предыдущий таймаут
       if (typingUsers[socket.id]) {
         clearTimeout(typingUsers[socket.id].timeout);
       }
       
-      // Отправляем статус "печатает"
       io.to(targetUser.id).emit('user_typing', {
         author: data.author,
         isTyping: true
       });
       
-      // Автоматически выключаем через 3 секунды
       typingUsers[socket.id] = {
         target: data.target,
         timeout: setTimeout(() => {
@@ -132,7 +116,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  // === ПРИНЯТИЕ/ОТКЛОНЕНИЕ ЗАЯВКИ ===
+  // === ОТВЕТ НА ЗАЯВКУ ===
   socket.on('friend_request_response', (data) => {
     const targetUser = users.find(u => u.name === data.to);
     if (targetUser) {
@@ -145,18 +129,14 @@ io.on('connection', (socket) => {
     }
   });
 
-  // === ОТПРАВКА ПОСТА НА СТЕНУ ===
+  // === НОВЫЙ ПОСТ НА СТЕНЕ ===
   socket.on('wall_post', (data) => {
-    // Рассылаем всем друзьям уведомление о новом посте
-    const author = users.find(u => u.name === data.author);
-    if (author) {
-      socket.broadcast.emit('new_wall_post', {
-        author: data.author,
-        postId: data.postId,
-        preview: data.text.slice(0, 50)
-      });
-      console.log(`📝 Новый пост на стене от ${data.author}`);
-    }
+    socket.broadcast.emit('new_wall_post', {
+      author: data.author,
+      postId: data.postId,
+      preview: data.text.slice(0, 50)
+    });
+    console.log(`📝 Новый пост на стене от ${data.author}`);
   });
 
   // === ЛАЙК НА ПОСТЕ ===
@@ -164,16 +144,19 @@ io.on('connection', (socket) => {
     socket.broadcast.emit('wall_like_update', {
       postId: data.postId,
       author: data.author,
-      liker: data.liker
+      liker: data.liker,
+      likes: data.likes
     });
   });
 
-  // === КОММЕНТАРИЙ К ПОСТУ ===
+  // === КОММЕНТАРИЙ ===
   socket.on('wall_comment', (data) => {
     socket.broadcast.emit('wall_comment_update', {
       postId: data.postId,
       author: data.author,
-      comment: data.comment
+      commentAuthor: data.commentAuthor,
+      comment: data.comment,
+      commentsCount: data.commentsCount
     });
   });
 
@@ -187,9 +170,34 @@ io.on('connection', (socket) => {
     console.log(`🔄 ${data.reposter} репостнул пост ${data.author}`);
   });
 
+  // === КИДАЛОВО (обновление долга) ===
+  socket.on('debt_update', (data) => {
+    const targetUser = users.find(u => u.name === data.target);
+    if (targetUser) {
+      io.to(targetUser.id).emit('debt_notification', {
+        from: data.from,
+        amount: data.amount,
+        action: data.action
+      });
+      console.log(`💸 ${data.from} обновил долг с ${data.target}: ${data.action}`);
+    }
+  });
+
+  // === СИНХРОН (общий плейлист) ===
+  socket.on('sync_playlist', (data) => {
+    const targetUser = users.find(u => u.name === data.target);
+    if (targetUser) {
+      io.to(targetUser.id).emit('sync_playlist_start', {
+        from: data.from,
+        trackUrl: data.trackUrl,
+        active: data.active
+      });
+      console.log(`🎵 ${data.from} ${data.active ? 'запустил' : 'остановил'} синхрон с ${data.target}`);
+    }
+  });
+
   // === ОТКЛЮЧЕНИЕ ===
   socket.on('disconnect', () => {
-    // Убираем пользователя из списка при выходе
     const disconnectedUser = users.find(u => u.id === socket.id);
     if (disconnectedUser) {
       disconnectedUser.online = false;
@@ -210,3 +218,4 @@ setInterval(() => {
 }, 30000);
 
 console.log(`🚀 Сервер БРО запущен на порту ${process.env.PORT || 3000}`);
+
